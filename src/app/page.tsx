@@ -1,103 +1,271 @@
-import Image from "next/image";
+"use client";
+import React, { useState, useEffect } from "react";
 
-export default function Home() {
+const API_KEY = "783e9fb1dd0671e8bb4004d5624d9d5e";
+
+interface ForecastDay {
+  date: string;
+  temp: number;
+  condition: string;
+  icon: string;
+}
+
+interface CityWeather {
+  id: number;
+  city: string;
+  country: string;
+  temperature: number;
+  condition: string;
+  icon: string;
+  forecast: ForecastDay[];
+  isFavorite?: boolean;
+  humidity: number;
+}
+
+export default function WeatherDashboard() {
+  const [cityName, setCityName] = useState("");
+  const [weatherCards, setWeatherCards] = useState<CityWeather[]>([]);
+  const [error, setError] = useState("");
+  const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
+  const [isDarkMode, setIsDarkMode] = useState(false);
+
+  useEffect(() => {
+    const stored = localStorage.getItem("favoriteCityNames");
+    if (stored) {
+      try {
+        const cities: string[] = JSON.parse(stored);
+        if (Array.isArray(cities)) {
+          cities.forEach((city) => fetchWeatherByCity(city, true));
+        }
+      } catch {
+        console.error("Failed to parse favorite city names");
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const favoriteCityNames = weatherCards
+      .filter((card) => card.isFavorite)
+      .map((card) => card.city);
+    localStorage.setItem(
+      "favoriteCityNames",
+      JSON.stringify(favoriteCityNames)
+    );
+  }, [weatherCards]);
+
+  useEffect(() => {
+    const setDarkMode = window.matchMedia(
+      "(prefers-color-scheme: dark)"
+    ).matches;
+    setIsDarkMode(setDarkMode);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", isDarkMode);
+  }, [isDarkMode]);
+
+  const fetchWeatherByCity = async (name: string, markFavorite = false) => {
+    try {
+      const current = await fetch(
+        `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(
+          name
+        )}&appid=${API_KEY}&units=metric`
+      );
+      const curData = await current.json();
+      if (curData.cod !== 200) throw new Error(curData.message);
+
+      const {
+        coord: { lat, lon },
+        sys: { country },
+        main,
+        weather: w,
+        id,
+      } = curData;
+
+      if (weatherCards.some((c) => c.id === id)) return;
+
+      const fc = await fetch(
+        `https://api.openweathermap.org/data/2.5/forecast?lat=${lat}&lon=${lon}&appid=${API_KEY}&units=metric`
+      );
+      const fcData = await fc.json();
+
+      const seen = new Set<string>();
+      const forecast: ForecastDay[] = fcData.list
+        .filter((entry: any) => {
+          const date = entry.dt_txt.split(" ")[0];
+          const hour = entry.dt_txt.split(" ")[1];
+          return !seen.has(date) && hour === "12:00:00";
+        })
+        .map((entry: any) => {
+          const date = entry.dt_txt.split(" ")[0];
+          seen.add(date);
+          return {
+            date,
+            temp: Math.round(entry.main.temp),
+            condition: entry.weather[0].main,
+            icon: entry.weather[0].icon,
+          };
+        });
+
+      const newCard: CityWeather = {
+        id,
+        country,
+        city: curData.name,
+        temperature: Math.round(main.temp),
+        condition: w[0].main,
+        icon: w[0].icon,
+        humidity: main.humidity,
+        forecast: forecast.slice(0, 5),
+        isFavorite: markFavorite,
+      };
+
+      setWeatherCards((prev) => [...prev, newCard]);
+    } catch (err: any) {
+      console.error(err);
+      setError("City not found or API error.");
+    }
+  };
+
+  const fetch5DayForecast = () => {
+    if (!cityName.trim()) return;
+    fetchWeatherByCity(cityName);
+    setCityName("");
+  };
+
+  const removeCard = (id: number) => {
+    setWeatherCards((prev) => prev.filter((card) => card.id !== id));
+  };
+
+  const toggleFavorite = (id: number) => {
+    setWeatherCards((prev) =>
+      prev.map((card) =>
+        card.id === id ? { ...card, isFavorite: !card.isFavorite } : card
+      )
+    );
+  };
+
+  const displayedCards = showFavoritesOnly
+    ? weatherCards.filter((c) => c.isFavorite)
+    : weatherCards;
+
   return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+    <div
+      style={{
+        fontFamily: "monospace",
+        background: isDarkMode ? "black" : "white",
+        color: isDarkMode ? "white" : "black",
+        minHeight: "100vh",
+        padding: "20px",
+      }}
+    >
+      <header
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          marginBottom: "20px",
+        }}
+      >
+        <h1 style={{ fontSize: "20px" }}>Weather Board</h1>
+        <button
+          onClick={() => setIsDarkMode((prev) => !prev)}
+          style={{
+            border: "1px solid gray",
+            padding: "5px 10px",
+            cursor: "pointer",
+          }}
+        >
+          {isDarkMode ? "Light Mode" : "Dark Mode"}
+        </button>
+      </header>
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+      <div style={{ marginBottom: "15px" }}>
+        <input
+          type="text"
+          value={cityName}
+          onChange={(e) => setCityName(e.target.value)}
+          placeholder="Enter city name"
+          onKeyDown={(e) => e.key === "Enter" && fetch5DayForecast()}
+          style={{
+            padding: "6px",
+            border: "1px solid gray",
+            marginRight: "10px",
+          }}
+        />
+        <button
+          onClick={fetch5DayForecast}
+          style={{
+            background: "black",
+            color: "white",
+            cursor: "pointer",
+          }}
+        >
+          Add
+        </button>
+      </div>
+
+      <label>
+        <input
+          type="checkbox"
+          checked={showFavoritesOnly}
+          onChange={() => setShowFavoritesOnly((v) => !v)}
+        />{" "}
+        Show only favorites
+      </label>
+
+      {displayedCards.map((weather) => (
+        <div
+          key={weather.id}
+          style={{
+            border: "1px solid gray",
+            padding: "10px",
+            marginBottom: "15px",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between" }}>
+            <strong>
+              {weather.city}, {weather.country}
+            </strong>
+            <div>
+              <button
+                onClick={() => toggleFavorite(weather.id)}
+                style={{
+                  cursor: "pointer",
+                  padding: "4px 8px",
+                  color: "gray",
+                  background: weather.isFavorite ? "yellow" : "black",
+                }}
+              >
+                Favorite
+              </button>
+              <button
+                onClick={() => removeCard(weather.id)}
+                style={{
+                  cursor: "pointer",
+                  color: "white",
+                  padding: "4px 8px",
+                }}
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+          <p>
+            {weather.temperature}°C – {weather.condition} | Humidity:{" "}
+            {weather.humidity}%
+          </p>
+          <p>5-Day Forecast:</p>
+          <ul>
+            {weather.forecast.map((d) => (
+              <li key={d.date}>
+                {new Date(d.date).toLocaleDateString(undefined, {
+                  weekday: "short",
+                })}
+                : {d.temp}°C ({d.condition})
+              </li>
+            ))}
+          </ul>
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+      ))}
     </div>
   );
 }
